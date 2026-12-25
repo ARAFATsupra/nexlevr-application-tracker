@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nexlevr internship applications</title>
+<meta name="claude:search" content="An internship application tracker for Nexlevr. Applicants fill in a form, and admins review applications grouped by domain and set a status.">
+<style>
+:root{color-scheme:light;--bg:#f3f5fb;--card:#fff;--ink:#17203a;--mute:#59627c;--line:#d5daea;--accent:#2b46c9;--on:#fff;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#10142a;--card:#1a2040;--ink:#eef0fa;--mute:#a7aeca;--line:#333b63;--accent:#97a8ff;--on:#10142a}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#10142a;--card:#1a2040;--ink:#eef0fa;--mute:#a7aeca;--line:#333b63;--accent:#97a8ff;--on:#10142a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:24px 16px}
+h1{font-size:1.7rem;line-height:1.2;margin:0 0 16px}
+h2{font-size:1.1rem;margin:24px 0 8px}
+nav{display:flex;gap:8px;margin-bottom:16px}
+button{font:inherit;padding:9px 16px;border:1px solid var(--accent);border-radius:6px;background:none;color:var(--accent);cursor:pointer}
+button.on,button[type=submit]{background:var(--accent);color:var(--on)}
+label{display:block;margin-bottom:12px;font-weight:600}
+input,select,textarea{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;font-weight:400;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px}
+article{background:var(--card);border-left:4px solid var(--accent);padding:12px;margin-bottom:8px;overflow-wrap:anywhere}
+article p{margin:2px 0;color:var(--mute)}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Nexlevr internship applications</h1>
+<nav><button id="tabApply" class="on">Apply</button><button id="tabAdmin">Admin</button></nav>
+<p id="msg" role="status">Connecting…</p>
+<form id="form">
+<label>Full name<input name="name" required maxlength="80"></label>
+<label>Email<input name="email" type="email" required maxlength="120"></label>
+<label>Domain<select name="domain" required><option value="">Choose a domain</option></select></label>
+<label>Portfolio or CV link<input name="link" type="url" maxlength="300" placeholder="https://"></label>
+<label>Why do you want this internship?<textarea name="why" rows="4" required maxlength="1000"></textarea></label>
+<button type="submit">Send application</button>
+</form>
+<section id="admin" hidden>
+<form id="login" hidden>
+<label>Admin email<input name="email" type="email" required></label>
+<label>Password<input name="password" type="password" required></label>
+<button type="submit">Sign in</button>
+</form>
+<label>Show domain<select id="filter"><option value="">All domains</option></select></label>
+<div id="list"></div>
+</section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// For public hosting, paste your Supabase project URL and anon key here
+const SUPABASE_URL = "";
+const SUPABASE_KEY = "";
+
+const DOMAINS = ["Web development","Mobile apps","Database","AI/ML","UI/UX design","Digital marketing"];
+const STATUS = ["New","Shortlisted","Rejected"];
+const $ = id => document.getElementById(id);
+const say = t => $("msg").textContent = t;
+const el = (tag, text) => { const e = document.createElement(tag); if (text) e.textContent = text; return e; };
+let store = null, rows = [], watching = false;
+
+for (const d of DOMAINS) { $("form").domain.add(new Option(d)); $("filter").add(new Option(d)); }
+
+function render() {
+  const list = $("list"); list.textContent = "";
+  for (const d of DOMAINS) {
+    if ($("filter").value && $("filter").value !== d) continue;
+    const group = rows.filter(r => r.domain === d);
+    list.append(el("h2", d + " (" + group.length + ")"));
+    if (!group.length) list.append(el("p", "No applications yet."));
+    for (const r of group) {
+      const a = el("article");
+      a.append(el("strong", r.name), el("p", r.email), el("p", r.why), el("p", new Date(r.created_at).toLocaleString()));
+      if (/^https:\/\//.test(r.link || "")) { const l = el("a", r.link); l.href = r.link; l.target = "_blank"; l.rel = "noopener"; a.append(l); }
+      const s = el("select"); s.setAttribute("aria-label", "Status for " + r.name);
+      STATUS.forEach(x => s.add(new Option(x))); s.value = r.status;
+      s.onchange = () => store.setStatus(r.id, s.value).catch(() => say("Status was not saved. Try again."));
+      a.append(s); list.append(a);
+    }
+  }
+}
+const show = data => { rows = data.sort((a, b) => b.created_at.localeCompare(a.created_at)); say(""); render(); };
+const denied = () => say("Only an admin can see applications.");
+
+async function connect() {
+  if (SUPABASE_URL && window.supabase) {
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const load = async () => {
+      const { data: { session } } = await sb.auth.getSession();
+      $("login").hidden = !!session;
+      if (!session) return say("Sign in to see applications.");
+      const { data, error } = await sb.from("applications").select("*");
+      error ? denied() : show(data);
+    };
+    $("login").onsubmit = async e => {
+      e.preventDefault();
+      const { error } = await sb.auth.signInWithPassword(Object.fromEntries(new FormData(e.target)));
+      error ? say("Sign-in failed. Check the email and password.") : load();
+    };
+    return {
+      add: async v => { const { error } = await sb.from("applications").insert(v); if (error) throw error; },
+      setStatus: async (id, status) => { const { error } = await sb.from("applications").update({ status }).eq("id", id); if (error) throw error; },
+      open: load
+    };
+  }
+  const db = window.claude && await claude.use("db");
+  const user = db && await claude.use("user");
+  const me = user && await user.id();
+  if (!me) return null;
+  return {
+    add: v => db.doc("applications/" + me).set({ ...v, status: "New", created_at: new Date().toISOString() }),
+    setStatus: (id, status) => db.doc("applications/" + id).update({ status }),
+    open: () => {
+      if (watching) return;
+      watching = true;
+      db.collection("applications").onSnapshot(q => show(q.docs.map(d => ({ ...d.data(), id: d.id }))), denied);
+    }
+  };
+}
+
+function tab(admin) {
+  $("form").hidden = admin; $("admin").hidden = !admin;
+  $("tabAdmin").classList.toggle("on", admin); $("tabApply").classList.toggle("on", !admin);
+  say("");
+  if (admin) store ? store.open() : say("The database is not connected.");
+  if (admin && rows.length) render();
+}
+$("tabApply").onclick = () => tab(false);
+$("tabAdmin").onclick = () => tab(true);
+$("filter").onchange = render;
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  if (!store) return say("The database is not connected, so nothing was sent.");
+  const button = e.target.querySelector("button"); button.disabled = true;
+  try { await store.add(Object.fromEntries(new FormData(e.target))); e.target.reset(); say("Application sent."); }
+  catch { say("Application was not sent. You may not have permission, or the connection failed."); }
+  button.disabled = false;
+};
+connect().then(s => { store = s; say(s ? "" : "The database is not connected. Sign in, or add Supabase keys."); });
+</script>
+</body>
+</html>
